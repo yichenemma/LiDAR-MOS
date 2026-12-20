@@ -1,3 +1,48 @@
+> ## Changes in this fork: frame-skipping study
+>
+> This fork studies how **temporal sparsity** affects MOS accuracy. SalsaNext-MOS is retrained with the
+> residual image computed against scan `t - gap` instead of `t - 1`, and each model is then evaluated
+> across different gaps. Everything is under [`experiments/frame_skip/`](experiments/frame_skip/), and its
+> [README](experiments/frame_skip/README.md) explains how to set up and run it.
+>
+> **New: `experiments/frame_skip/`**
+> - `run_frame_skip.py`: runs the whole pipeline for one gap (generate residuals → train → infer → evaluate),
+>   plus cross-gap evaluation (`--eval-gap 0 1 2 4 8 16 random`). An eval gap of `0` means all-zero residuals, i.e. no motion cue.
+> - `gen_residuals.py`, `setup_data.py`, `run_sweep.sh`: generate residual images for any gap, set up the data, and run a sweep over gaps.
+> - `alliance/`: SLURM scripts for Alliance Canada clusters (jobs resume themselves, W&B runs offline and is synced afterwards).
+> - `make_results_xlsx.py` → **`results_grid.xlsx`**, built from `runs/results.csv`: all results
+>   (moving IoU / precision / recall / F1 for each training gap × eval gap, at 30 and 150 epochs).
+> - `figures/`: scripts and figures (gap illustration, LiDAR event GIF).
+>
+> **Changes to the original code**
+> - `dataset/kitti/parser.py`: new `frame_gap` sensor option (residual *i* uses scan `t - i*gap`) and
+>   `random_gap: [lo, hi]` (a random gap for each sample during training, a fixed gap for each scan at validation/inference,
+>   with the residual computed on the fly). It also checks that every scan has a matching residual image.
+> - `train.py`: `--wandb` (Weights & Biases logging) and `--exact_log` (use `--log` as the log directory as-is).
+> - `modules/trainer.py`: W&B logging for each epoch, per-class validation precision/recall, and atomic checkpoint saving.
+> - `modules/user.py`: loads checkpoints saved with or without the `DataParallel` `module.` prefix.
+> - `utils/evaluate_mos.py`: also reports moving-class **precision, recall, F1** and TP/FP/FN (printed and in `scores.txt`).
+> - Compatibility with newer libraries: `logger.py` uses torch's `SummaryWriter` instead of TensorFlow, `np.float` → `np.float32`,
+>   `torch.load(..., weights_only=False)`, and `infer.py` no longer fails if the output folders already exist.
+>
+> **Main results** (moving IoU on validation seq 08, 1 residual image, 150 epochs)
+>
+> | Trained with gap | eval gap 1 | eval gap 2 | eval gap 4 | eval gap 8 | eval gap 16 | eval random 1–16 |
+> |---|---|---|---|---|---|---|
+> | authors' model (gap 1) | 0.605 | 0.607 | 0.554 | 0.441 | 0.370 | 0.442 |
+> | 1  | 0.614 | **0.620** | 0.594 | 0.540 | 0.521 | 0.561 |
+> | 8  | 0.592 | 0.607 | 0.623 | 0.636 | **0.638** | 0.630 |
+> | 16 | 0.606 | 0.614 | 0.624 | 0.630 | 0.629 | 0.624 |
+> | random 1–16 | 0.593 | 0.603 | 0.616 | 0.622 | 0.615 | 0.616 |
+>
+> Models trained with gap 1 lose accuracy quickly as the eval gap grows. Models trained with a larger gap
+> (8 or 16) hold up across all eval gaps and score best overall. The full grid, including the 30-epoch runs, is in `results_grid.xlsx`.
+>
+> **Not in git** (too large): the SemanticKITTI data, residual images, predictions, and per-run outputs
+> (`experiments/frame_skip/runs/*/`).
+
+---
+
 # LMNet: Moving Object Segmentation in 3D LiDAR Data
 This repo contains the code for our paper: Moving Object Segmentation in 3D LiDAR Data:
 A Learning-based Approach Exploiting Sequential Data [PDF](https://www.ipb.uni-bonn.de/pdfs/chen2021ral-iros.pdf).
