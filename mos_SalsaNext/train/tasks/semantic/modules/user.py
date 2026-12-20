@@ -21,6 +21,15 @@ from tasks.semantic.modules.SalsaNextUncertainty import *
 from tasks.semantic.postproc.KNN import KNN
 
 
+def load_state_dict(model, state_dict):
+  """Load weights into a DataParallel model, whether they were saved with (multi-GPU
+  training) or without (single-GPU training) the 'module.' prefix."""
+  if all(k.startswith("module.") for k in state_dict):
+    model.load_state_dict(state_dict, strict=True)
+  else:
+    model.module.load_state_dict(state_dict, strict=True)
+
+
 class User():
   def __init__(self, ARCH, DATA, datadir, logdir, modeldir,split,uncertainty,mc=30):
     # parameters
@@ -60,14 +69,14 @@ class User():
             self.model = SalsaNextUncertainty(self.parser.get_n_classes())
             self.model = nn.DataParallel(self.model)
             w_dict = torch.load(modeldir + "/SalsaNext_valid_best",
-                                map_location=lambda storage, loc: storage)
-            self.model.load_state_dict(w_dict['state_dict'], strict=True)
+                                map_location=lambda storage, loc: storage, weights_only=False)
+            load_state_dict(self.model, w_dict['state_dict'])
         else:
             self.model = SalsaNext(self.parser.get_n_classes(), ARCH)
             self.model = nn.DataParallel(self.model)
             w_dict = torch.load(modeldir + "/SalsaNext_valid_best",
-                                map_location=lambda storage, loc: storage)
-            self.model.load_state_dict(w_dict['state_dict'], strict=True)
+                                map_location=lambda storage, loc: storage, weights_only=False)
+            load_state_dict(self.model, w_dict['state_dict'])
 
     # use knn post processing?
     self.post = None

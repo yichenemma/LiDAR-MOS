@@ -139,3 +139,11 @@ local.properties
 
 
 bin
+# experiment outputs and downloaded data
+experiments/frame_skip/runs/*/
+experiments/frame_skip/alliance_import/gap1_n1/model/SalsaNext_valid_best
+data_odometry_color/
+data/sequences/
+data/predictions_salsanext_residual_1_valid/
+data/predictions_salsanext_sem_valid/
+data/semantic_kitti/

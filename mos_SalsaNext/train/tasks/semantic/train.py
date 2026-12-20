@@ -90,9 +90,21 @@ if __name__ == '__main__':
         const=True, default=True,
         help='Set this if you want to use the Uncertainty Version'
     )
+    parser.add_argument(
+        '--exact_log',
+        action='store_true',
+        help='Use --log as the log directory as-is (no /logs/<date><name> suffix)'
+    )
+    parser.add_argument(
+        '--wandb',
+        type=str2bool, nargs='?',
+        const=True, default=False,
+        help='Log to Weights & Biases. Project/entity/group are read from WANDB_* env vars'
+    )
 
     FLAGS, unparsed = parser.parse_known_args()
-    FLAGS.log = FLAGS.log + '/logs/' + datetime.datetime.now().strftime("%Y-%-m-%d-%H:%M") + FLAGS.name
+    if not FLAGS.exact_log:
+        FLAGS.log = FLAGS.log + '/logs/' + datetime.datetime.now().strftime("%Y-%-m-%d-%H:%M") + FLAGS.name
     
     # open arch config file
     try:
@@ -173,6 +185,26 @@ if __name__ == '__main__':
         print("Error copying files, check permissions. Exiting...")
         quit()
 
+    if FLAGS.wandb:
+        import wandb
+        sensor = ARCH["dataset"]["sensor"]
+        wandb.init(name=FLAGS.name or None,
+                   dir=FLAGS.log,
+                   config={"frame_gap": ("random%d-%d" % tuple(sensor["random_gap"]) if sensor.get("random_gap")
+                                         else sensor.get("frame_gap", 1)),
+                           "n_input_scans": sensor["n_input_scans"],
+                           "residual": sensor["residual"],
+                           "uncertainty": FLAGS.uncertainty,
+                           "dataset": FLAGS.dataset,
+                           "arch": ARCH})
+        wandb.define_metric("epoch")
+        wandb.define_metric("*", step_metric="epoch")
+        with open(os.path.join(FLAGS.log, "wandb_run_id.txt"), "w") as f:
+            f.write(wandb.run.id)
+
     # create trainer and start the training
     trainer = Trainer(ARCH, DATA, FLAGS.dataset, FLAGS.log, FLAGS.pretrained,FLAGS.uncertainty)
     trainer.train()
+
+    if FLAGS.wandb:
+        wandb.finish()

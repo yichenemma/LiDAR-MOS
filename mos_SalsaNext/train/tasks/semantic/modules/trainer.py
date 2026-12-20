@@ -10,6 +10,10 @@ import torch.backends.cudnn as cudnn
 import torch.nn as nn
 
 import torch.optim as optim
+try:
+    import wandb
+except ImportError:
+    wandb = None
 from matplotlib import pyplot as plt
 from torch.autograd import Variable
 from common.avgmeter import *
@@ -55,9 +59,10 @@ def save_to_log(logdir, logfile, message):
 
 
 def save_checkpoint(to_save, logdir, suffix=""):
-    # Save the weights
-    torch.save(to_save, logdir +
-               "/SalsaNext" + suffix)
+    # Save the weights (write + rename, so a job killed mid-save keeps the previous checkpoint)
+    path = logdir + "/SalsaNext" + suffix
+    torch.save(to_save, path + ".tmp")
+    os.replace(path + ".tmp", path)
 
 
 class Trainer():
@@ -178,7 +183,7 @@ class Trainer():
         if self.path is not None:
             torch.nn.Module.dump_patches = True
             w_dict = torch.load(path + "/SalsaNext",
-                                map_location=lambda storage, loc: storage)
+                                map_location=lambda storage, loc: storage, weights_only=False)
             self.model.load_state_dict(w_dict['state_dict'], strict=True)
             self.optimizer.load_state_dict(w_dict['optimizer'])
             self.epoch = w_dict['epoch'] + 1
@@ -340,6 +345,12 @@ class Trainer():
                                 model=self.model_single,
                                 img_summary=self.ARCH["train"]["save_scans"],
                                 imgs=rand_img)
+
+            if wandb is not None and wandb.run is not None:
+                log = {k: float(v) for k, v in self.info.items()}
+                log["epoch"] = epoch
+                log["lr"] = self.optimizer.param_groups[0]["lr"]
+                wandb.log(log)
 
         print('Finished Training')
 
@@ -576,6 +587,11 @@ class Trainer():
             jaccard, class_jaccard = evaluator.getIoU()
             acc.update(accuracy.item(), in_vol.size(0))
             iou.update(jaccard.item(), in_vol.size(0))
+            # range-image precision / recall per class (rows = pred, cols = gt)
+            tp, fp, fn = evaluator.getStats()
+            for c in range(len(tp)):
+                self.info["valid_precision/" + class_func(c)] = float(tp[c] / (tp[c] + fp[c] + 1e-15))
+                self.info["valid_recall/" + class_func(c)] = float(tp[c] / (tp[c] + fn[c] + 1e-15))
             if self.uncertainty:
                 print('Validation set:\n'       
                       'Time avg per batch {batch_time.avg:.3f}\n'

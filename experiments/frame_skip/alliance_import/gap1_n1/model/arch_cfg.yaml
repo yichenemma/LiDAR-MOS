@@ -1,0 +1,58 @@
+train:
+  loss: xentropy
+  max_epochs: 150
+  lr: 0.01
+  wup_epochs: 1
+  momentum: 0.9
+  lr_decay: 0.99
+  w_decay: 0.0001
+  batch_size: 8
+  report_batch: 10
+  report_epoch: 1
+  epsilon_w: 0.001
+  save_summary: false
+  save_scans: true
+  show_scans: false
+  workers: 12
+  residual: true
+  n_input_scans: 1
+post:
+  CRF:
+    use: false
+    train: true
+    params: false
+  KNN:
+    use: true
+    params:
+      knn: 5
+      search: 5
+      sigma: 1.0
+      cutoff: 1.0
+dataset:
+  labels: kitti
+  scans: kitti
+  max_points: 150000
+  sensor:
+    name: HDL64
+    type: spherical
+    fov_up: 3
+    fov_down: -25
+    img_prop:
+      width: 2048
+      height: 64
+    img_means:
+    - 12.12
+    - 10.88
+    - 0.23
+    - -1.04
+    - 0.21
+    img_stds:
+    - 12.32
+    - 11.47
+    - 6.91
+    - 0.86
+    - 0.16
+    n_input_scans: 1
+    residual: true
+    transform: false
+    frame_gap: 1

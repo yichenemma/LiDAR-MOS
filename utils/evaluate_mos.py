@@ -203,6 +203,12 @@ if __name__ == '__main__':
   m_accuracy = evaluator.getacc()
   m_jaccard, class_jaccard = evaluator.getIoU()
 
+  # precision, recall and f1 per class (rows = pred, cols = gt in the confusion matrix)
+  tp, fp, fn = evaluator.getStats()
+  class_precision = [float(tp[i]) / (float(tp[i]) + float(fp[i]) + 1e-15) for i in range(len(tp))]
+  class_recall = [float(tp[i]) / (float(tp[i]) + float(fn[i]) + 1e-15) for i in range(len(tp))]
+  class_f1 = [2 * p * r / (p + r + 1e-15) for p, r in zip(class_precision, class_recall)]
+
   # print for spreadsheet
   print("*" * 80)
   print("below can be copied straight for paper table")
@@ -210,6 +216,10 @@ if __name__ == '__main__':
     if i not in ignore:
       if int(class_inv_remap[i]) > 250:
         sys.stdout.write('iou_moving: {jacc:.3f}'.format(jacc=jacc.item()))
+        sys.stdout.write('\nprecision_moving: {p:.3f}\nrecall_moving: {r:.3f}\nf1_moving: {f:.3f}'.format(
+            p=class_precision[i], r=class_recall[i], f=class_f1[i]))
+        sys.stdout.write('\ntp: {tp:d} fp: {fp:d} fn: {fn:d}'.format(
+            tp=int(tp[i]), fp=int(fp[i]), fn=int(fn[i])))
   sys.stdout.write('\n')
   sys.stdout.flush()
 
@@ -221,6 +231,9 @@ if __name__ == '__main__':
       if i not in ignore:
         if int(class_inv_remap[i]) > 250:
           results["iou_moving"] = float(jacc)
+          results["precision_moving"] = class_precision[i]
+          results["recall_moving"] = class_recall[i]
+          results["f1_moving"] = class_f1[i]
     # save to file
     output_filename = os.path.join(FLAGS.codalab, 'scores.txt')
     with open(output_filename, 'w') as yaml_file:

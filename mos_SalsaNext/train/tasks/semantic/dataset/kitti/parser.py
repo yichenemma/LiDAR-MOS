@@ -21,6 +21,23 @@ import warnings
 
 from dataset.kitti.utils import load_poses, load_calib
 
+
+_gen_residuals = None
+
+
+def compute_residual(*args):
+  """Same residual image as the precomputed residual_images_<g> (experiments/frame_skip/gen_residuals.py)."""
+  global _gen_residuals
+  if _gen_residuals is None:
+    import importlib.util
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), *[".."] * 6,
+                        "experiments", "frame_skip", "gen_residuals.py")
+    spec = importlib.util.spec_from_file_location("gen_residuals", path)
+    _gen_residuals = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(_gen_residuals)
+  return _gen_residuals.compute_residual(*args)
+
+
 EXTENSIONS_SCAN = ['.bin']
 EXTENSIONS_LABEL = ['.label']
 EXTENSIONS_RESIDUAL = ['.npy']
@@ -107,6 +124,13 @@ class SemanticKitti(Dataset):
     # added this for dynamic object removal
     self.n_input_scans = sensor["n_input_scans"]  # This needs to be the same as in arch_cfg.yaml!
     self.use_residual = sensor["residual"]
+    # gap (in frames) between consecutive residual images: residual i uses scan t - i * frame_gap
+    self.frame_gap = sensor.get("frame_gap", 1)
+    # random_gap [lo, hi]: the residual image uses scan t - g, g drawn from lo..hi for every sample
+    # while training and fixed per scan otherwise; computed on the fly instead of read from disk
+    self.random_gap = sensor.get("random_gap")
+    if self.random_gap:
+      assert self.use_residual and self.n_input_scans == 1, "random_gap needs exactly one residual image"
     self.transform_mod = sensor["transform"]
     """"""
 
@@ -138,7 +162,7 @@ class SemanticKitti(Dataset):
     # placeholder for filenames
     self.scan_files = {}
     self.label_files = {}
-    if self.use_residual:
+    if self.use_residual and not self.random_gap:
       for i in range(self.n_input_scans):
         exec("self.residual_files_" + str(str(i+1)) + " = {}")
     self.poses = {}
@@ -154,9 +178,9 @@ class SemanticKitti(Dataset):
       scan_path = os.path.join(self.root, seq, "velodyne")
       label_path = os.path.join(self.root, seq, "labels")
       
-      if self.use_residual:
+      if self.use_residual and not self.random_gap:
         for i in range(self.n_input_scans):
-          folder_name = "residual_images_" + str(i+1)
+          folder_name = "residual_images_" + str((i+1) * self.frame_gap)
           exec("residual_path_" + str(i+1) + " = os.path.join(self.root, seq, folder_name)")
         
       # get files
@@ -165,7 +189,7 @@ class SemanticKitti(Dataset):
       label_files = [os.path.join(dp, f) for dp, dn, fn in os.walk(
           os.path.expanduser(label_path)) for f in fn if is_label(f)]
       
-      if self.use_residual:
+      if self.use_residual and not self.random_gap:
         for i in range(self.n_input_scans):
           exec("residual_files_" + str(i+1) + " = " + '[os.path.join(dp, f) for dp, dn, fn in '
                'os.walk(os.path.expanduser(residual_path_' + str(i+1) + '))'
@@ -194,6 +218,12 @@ class SemanticKitti(Dataset):
       # check all scans have labels
       if self.gt:
         assert(len(scan_files) == len(label_files))
+      if self.use_residual and not self.random_gap:
+        for i in range(self.n_input_scans):
+          n_res = len(eval("residual_files_" + str(i+1)))
+          assert n_res == len(scan_files), \
+            "seq {}: {} residual images in residual_images_{} but {} scans".format(
+              seq, n_res, (i+1) * self.frame_gap, len(scan_files))
       
 
       """
@@ -215,7 +245,7 @@ class SemanticKitti(Dataset):
       self.scan_files[seq] = scan_files
       self.label_files[seq] = label_files
 
-      if self.use_residual:
+      if self.use_residual and not self.random_gap:
         for i in range(self.n_input_scans):
           exec("residual_files_" + str(i+1) + ".sort()")
           exec("self.residual_files_" + str(i+1) + "[seq]" + " = " + "residual_files_" + str(i+1))
@@ -239,7 +269,7 @@ class SemanticKitti(Dataset):
       if self.gt:
         label_file = self.label_files[seq][index]
       
-      if self.use_residual:
+      if self.use_residual and not self.random_gap:
         for i in range(self.n_input_scans):
           exec("residual_file_" + str(i+1) + " = " + "self.residual_files_" + str(i+1) + "[seq][index]")
           
@@ -319,7 +349,9 @@ class SemanticKitti(Dataset):
       proj_y = torch.full([self.max_points], -1, dtype=torch.long)
       proj_y[:unproj_n_points] = torch.from_numpy(scan.proj_y)
       
-      if self.use_residual:
+      if self.use_residual and self.random_gap:
+        exec("proj_residuals_1 = torch.Tensor(self.random_residual(seq, index))")
+      elif self.use_residual:
         for i in range(self.n_input_scans):
           exec("proj_residuals_" + str(i+1) + " = torch.Tensor(np.load(residual_file_" + str(i+1) + "))")
         
@@ -347,6 +379,20 @@ class SemanticKitti(Dataset):
     # return
     return proj_full, proj_mask, proj_labels, unproj_labels, path_seq, path_name, proj_x, proj_y, proj_range, \
            unproj_range, proj_xyz, unproj_xyz, proj_remission, unproj_remissions, unproj_n_points
+
+  def pick_gap(self, seq, index):
+    lo, hi = self.random_gap
+    if self.transform:  # training: a new gap every time the scan is drawn
+      return random.randint(lo, hi)
+    # validation / inference: the same draw for every model and run
+    return random.Random("%s-%d" % (seq, index)).randint(lo, hi)
+
+  def random_residual(self, seq, index):
+    gap = self.pick_gap(seq, index)
+    if index < gap:
+      return compute_residual(self.scan_files[seq][index], None, None)
+    T_cur_last = np.linalg.inv(self.poses[seq][index]).dot(self.poses[seq][index - gap])
+    return compute_residual(self.scan_files[seq][index], self.scan_files[seq][index - gap], T_cur_last)
 
   def __len__(self):
     return self.dataset_size
